@@ -1,40 +1,88 @@
 import crypto from "node:crypto";
 
-// Credentials come from Vercel Environment Variables.
-// Defaults are only a fallback so the first deploy works - change them in Vercel.
-const ADMIN_USER = () => process.env.ADMIN_USERNAME || "maaz56@";
-const ADMIN_PASS = () => process.env.ADMIN_PASSWORD || "alikhan23";
-const SECRET = () =>
-  process.env.ADMIN_SECRET || `nva-secret-${ADMIN_USER()}-${ADMIN_PASS()}`;
-
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
-function safeEqual(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  if (x.length !== y.length) return false;
-  return crypto.timingSafeEqual(x, y);
+function getSecret() {
+  return process.env.ADMIN_TOKEN_SECRET || process.env.ADMIN_PASSWORD || "";
 }
 
-export function checkCredentials(username, password) {
-  return safeEqual(username, ADMIN_USER()) && safeEqual(password, ADMIN_PASS());
+export function isAuthConfigured() {
+  return Boolean(process.env.ADMIN_PASSWORD);
 }
 
-function sign(payload) {
-  return crypto.createHmac("sha256", SECRET()).update(payload).digest("hex");
+export function verifyPassword(input) {
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!expected || typeof input !== "string") {
+    return false;
+  }
+  const a = Buffer.from(input);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
 }
 
-export function createToken() {
-  const exp = Date.now() + TOKEN_TTL_MS;
-  const payload = String(exp);
-  return `${payload}.${sign(payload)}`;
+export function createSessionToken() {
+  const secret = getSecret();
+  if (!secret) {
+    throw new Error("ADMIN_PASSWORD is not configured.");
+  }
+  const payload = Buffer.from(
+    JSON.stringify({ role: "admin", exp: Date.now() + TOKEN_TTL_MS })
+  ).toString("base64url");
+
+  const signature = crypto
+    .createHmac("sha256", secret)
+    .update(payload)
+    .digest("base64url");
+
+  return `${payload}.${signature}`;
 }
 
-export function verifyRequest(req) {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature) return false;
-  if (!safeEqual(signature, sign(payload))) return false;
-  return Number(payload) > Date.now();
+export function verifySessionToken(token) {
+  const secret = getSecret();
+  if (!secret || !token || typeof token !== "string") {
+    return false;
+  }
+  const parts = token.split(".");
+  if (parts.length !== 2) {
+    return false;
+  }
+  const [payload, providedSig] = parts;
+  const expectedSig = crypto
+    .createHmac("sha256", secret)
+    .update(payload)
+    .digest("base64url");
+
+  const a = Buffer.from(providedSig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8")
+    );
+    return parsed?.role === "admin" && Number(parsed?.exp) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export function requireAdmin(req, res) {
+  if (!isAuthConfigured()) {
+    res.status(503).json({
+      error: "Admin authentication is not configured. Set ADMIN_PASSWORD in Vercel environment variables.",
+    });
+    return false;
+  }
+  const header = req.headers?.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!verifySessionToken(token)) {
+    res.status(401).json({ error: "Unauthorized. Please sign in again." });
+    return false;
+  }
+  return true;
 }

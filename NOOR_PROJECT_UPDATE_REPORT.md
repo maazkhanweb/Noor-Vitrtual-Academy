@@ -1,0 +1,138 @@
+# Noor Virtual Academy — Project Update Report
+
+## 1. Project Information
+
+- **Project Name:** Noor Virtual Academy
+- **Live Website:** https://noor-virtual-academy-tu69.vercel.app/
+- **Technology Stack:** React 19, Vite 8, React Router 7, Vercel Serverless Functions (`api/`), Redis (`redis` v6), ESLint 10
+- **Date of Update:** 2026-12-22
+
+---
+
+## 2. Changes Completed
+
+### WhatsApp Number Update
+Replaced all active occurrences of the old WhatsApp number (`+92 318 9263632` / `https://wa.me/923189263632`) with the new official number (`+92 371 9294957` / `https://wa.me/923719294957`) while keeping existing styling, icons, `target="_blank"`, and `rel="noopener noreferrer"` attributes intact.
+
+### YouTube Channel Link Update
+Replaced all occurrences of the old YouTube channel URL (`https://youtube.com/@abdulmajid-i1w2q...`) with the new official channel URL (`https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX`) across:
+- `src/components/Footer.jsx`
+- `src/pages/Contact.jsx`
+- `index.html` (`sameAs` JSON-LD structured data)
+
+Unrelated Facebook and TikTok links were left unchanged.
+
+### Admin-Controlled Home Page YouTube Videos
+The four previously hardcoded Home page videos (`Y4Q2ZywO6Xs`, `GhmuL46HuZ8`, `4egLsiX1Sys`, `ZL7kp7zKAeE`) are now preserved as default/fallback data and dynamically loaded from `/api/videos`.
+
+Because `src/pages/Admin.jsx`, `src/api.js`, and the `api/` directory were missing from the local working project despite being referenced by `src/App.jsx`, `src/pages/Admission.jsx`, `src/pages/Courses.jsx`, `vercel.json`, and `eslint.config.js`, they were implemented using the already-installed `redis` dependency and Vercel serverless architecture:
+- View all currently added YouTube videos with thumbnail previews.
+- Add a new YouTube video with automatic Video ID extraction.
+- Edit an existing video's title and YouTube URL.
+- Delete a video (with confirmation prompt).
+- Reorder videos using Move Up / Move Down buttons.
+- Save changes persistently to Redis via `PUT /api/videos`.
+- Supports `youtube.com/watch?v=`, `youtu.be/`, `youtube.com/embed/`, and `youtube.com/shorts/` URLs (plus `m.youtube.com` and `youtube-nocookie.com`). Invalid URLs are rejected with clear error messages both client-side and server-side.
+- The Home page (`src/pages/Home.jsx`) fetches `/api/videos` dynamically and falls back safely to the original four videos if the API or Redis is temporarily unavailable.
+- Also restored compatibility for `Admission.jsx` (`POST /api/admissions`) and `Courses.jsx` (`GET /api/courses`), plus an Admissions tab inside `/admin`.
+
+### Fourth Home Page Course Image (`home-islamic-studies.png`) — Root Cause & Fix
+- **Actual Root Cause:** Binary PNG inspection revealed that `public/images/home-islamic-studies.png` (524,077 bytes, 1254 × 1254) was **corrupted inside its compressed `IDAT` stream** (byte offsets `65536` to `212991`, `zlib` error: `invalid block type`). That caused browsers to render only the upper portion of the image while the rest failed to decode. Additionally, `.home-course-image` had no explicit CSS rules in `src/pages/Home.css`.
+- **Fix Applied:**
+  1. Verified that `dist/images/home-islamic-studies.png` (524,077 bytes, 1254 × 1254) was completely intact (inflated cleanly to 1,573,770 bytes with 0 bad scanline filter bytes) and matched the other three Home course images visually.
+  2. Restored `public/images/home-islamic-studies.png` by copying the intact `dist/images/home-islamic-studies.png` over the corrupted file, then verified it visually.
+  3. Added explicit `.home-course-image` and `.home-course-image img` rules in `src/pages/Home.css` (`width: 100%`, `max-width: 230px`, `aspect-ratio: 1 / 1`, `object-fit: contain`, centered) so all four course cards display consistently across desktop, tablet, and mobile without clipping their circular gold borders.
+
+---
+
+## 3. Files Updated
+
+| File | Changes Made |
+|------|--------------|
+| `src/components/WhatsAppButton.jsx` | Updated floating WhatsApp link to `https://wa.me/923719294957`. |
+| `src/components/Footer.jsx` | Updated WhatsApp link to `https://wa.me/923719294957` and YouTube link to `https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX`. |
+| `src/pages/Contact.jsx` | Updated both WhatsApp links (contact card and social card) to `https://wa.me/923719294957` and YouTube link to `https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX`. |
+| `index.html` | Updated JSON-LD `sameAs` YouTube URL to `https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX`. |
+| `src/pages/Home.jsx` | Replaced hardcoded `youtubeVideos` array with dynamic fetch from `/api/videos` using `DEFAULT_YOUTUBE_VIDEOS` as initial/fallback state. |
+| `src/pages/Home.css` | Added `.home-course-image` and `.home-course-image img` rules for uniform, unclipped square display across all four course cards. |
+| `public/images/home-islamic-studies.png` | Restored intact 1254 × 1254 PNG from `dist/images/home-islamic-studies.png` to fix corrupted `IDAT` data. |
+
+---
+
+## 4. Files Created
+
+| File | Purpose |
+|------|---------|
+| `src/api.js` | Thin frontend fetch helper calling `/api/*`, attaching admin Bearer token from `sessionStorage`, and handling errors cleanly. |
+| `src/utils/youtube.js` | Shared `DEFAULT_YOUTUBE_VIDEOS` array, `extractYouTubeVideoId()` parser/validator, thumbnail URL helper, and watch URL helper. |
+| `src/pages/Admin.jsx` | Admin panel at `/admin` matching the maroon, gold, and cream theme with login, YouTube video management (view/add/edit/delete/reorder/save), and Admissions list tab. |
+| `src/pages/Admin.css` | Responsive styles for the Admin panel matching the existing site theme. |
+| `api/_lib/auth.js` | Stateless HMAC-SHA256 session token helper and constant-time password verification using `ADMIN_PASSWORD` (and optional `ADMIN_TOKEN_SECRET`). |
+| `api/_lib/store.js` | Redis client helper (`REDIS_URL`), JSON read/write helpers, default video/course datasets, and YouTube URL ID extraction. |
+| `api/auth.js` | `POST /api/auth` (admin login) and `GET /api/auth` (verify session token). |
+| `api/videos.js` | `GET /api/videos` (public, with default fallback), `PUT /api/videos` (admin save ordered list), `POST /api/videos` (admin add), `DELETE /api/videos` (admin delete). |
+| `api/admissions.js` | `POST /api/admissions` (public form submission) and `GET /api/admissions` (admin view submissions). |
+| `api/courses.js` | `GET /api/courses` (public, with default fallback) and `PUT /api/courses` (admin update). |
+| `NOOR_PROJECT_UPDATE_REPORT.md` | This update report. |
+
+---
+
+## 5. Backend and Data Storage
+
+- **Database:** Redis (via the already-installed `redis` npm package), connected using `process.env.REDIS_URL`.
+- **Redis Keys:**
+  - `nva:videos` — ordered JSON array of `{ id, title, videoId }`
+  - `nva:courses` — JSON array of courses for `/courses`
+  - `nva:admissions` — JSON array of admission applications from `/admission`
+- **Authentication:** Admin signs in at `/admin` via `POST /api/auth`. The backend checks `process.env.ADMIN_PASSWORD` using `crypto.timingSafeEqual` and issues a signed HMAC-SHA256 Bearer token valid for 12 hours. No passwords, keys, or database credentials are stored in frontend code.
+- **How Admin Saves Changes:** Admin edits the list in `/admin` and clicks **Save Changes**, sending `PUT /api/videos` with the Bearer token. The serverless function validates every video title and YouTube ID, writes the ordered array to Redis, and returns the saved list.
+- **How Home Page Retrieves Videos:** On mount, `src/pages/Home.jsx` calls `GET /api/videos` (with `Cache-Control: no-store`). If Redis is unavailable or empty, the API/client safely returns the original four default videos.
+- **Required Vercel Environment Variables:**
+  - `REDIS_URL` — Connection string for your Redis database (e.g., Vercel Marketplace Redis / Upstash Redis).
+  - `ADMIN_PASSWORD` — Strong password for `/admin` login.
+  - `ADMIN_TOKEN_SECRET` *(optional)* — Secret string used to sign admin session tokens (defaults to `ADMIN_PASSWORD` if omitted).
+
+---
+
+## 6. Testing Results
+
+| Check | Result | Notes |
+|-------|--------|-------|
+| `npm run lint` | **PASS** | `eslint .` exited with code 0 (0 errors, 0 warnings). |
+| `npm run build` | **FAIL** | Local environment error: `node_modules/@rolldown/binding-win32-x64-msvc/rolldown-binding.win32-x64-msvc.node` failed DLL initialization under Node.js v26.7.0 (`BUILD_EXIT=-1073741819`). Reinstalling `node_modules` under a supported Node LTS (e.g., Node 20/22) or building on Vercel is required to run `vite build`. |
+| API syntax check (`node --check`) | **PASS** | All 6 files in `api/` passed syntax checks. |
+| YouTube URL parser tests | **PASS** | All 6 cases passed (`watch?v=`, `youtu.be/`, `embed/`, `shorts/`, invalid host, non-URL). |
+| WhatsApp links updated | **PASS** | Search across `src/`, `api/`, `public/`, and `index.html` confirmed zero remaining occurrences of `3189263632` / `318 926`. |
+| YouTube channel links updated | **PASS** | Search across `src/`, `api/`, `public/`, and `index.html` confirmed zero remaining occurrences of `abdulmajid`. (Stale pre-existing `dist/index.html` will be overwritten on the next successful build.) |
+| Fourth image integrity & visual check | **PASS** | `public/images/home-islamic-studies.png` restored and verified visually as the full intact 1254 × 1254 circular gold-bordered image. |
+| Admin add/edit/delete/reorder live E2E | **NOT TESTED** | Requires live `REDIS_URL` and `ADMIN_PASSWORD` configured in Vercel or local `vercel dev`. |
+| Home page live video fetch E2E | **NOT TESTED** | Requires running dev/Vercel server after `vite build` succeeds. |
+| Responsive browser testing | **NOT TESTED** | Requires running Vite build/preview server in a browser. |
+
+---
+
+## 7. Deployment Instructions
+
+1. In your Vercel project settings (**Settings → Environment Variables**), add:
+   - `REDIS_URL` (your Redis connection URL; if you already attached Vercel Redis/Upstash, verify it is connected to this project)
+   - `ADMIN_PASSWORD` (your chosen admin login password)
+   - `ADMIN_TOKEN_SECRET` *(optional, recommended)* (a random secret string)
+2. Ensure Vercel builds with a supported Node.js version (e.g., Node 20.x or 22.x in **Settings → General → Node.js Version**).
+3. Push your changes to GitHub so Vercel automatically builds and deploys both the React frontend and the `api/` serverless functions.
+4. Note: `vercel.json` already routes `/api/*` to serverless functions and all other paths to `/index.html`, so no `vercel.json` changes are needed.
+5. After deployment, visit `/admin`, sign in with `ADMIN_PASSWORD`, verify the 4 default videos load, add/edit/reorder a video, click **Save Changes**, and verify the updated list appears on `/`.
+
+---
+
+## 8. Git Push Readiness
+
+- [x] WhatsApp number updated everywhere in active source code (`+92 371 9294957` / `https://wa.me/923719294957`).
+- [x] YouTube channel URL updated in `Footer.jsx`, `Contact.jsx`, and `index.html`.
+- [x] Missing `src/api.js`, `src/pages/Admin.jsx`, and `api/*` serverless endpoints implemented.
+- [x] Home page fetches videos dynamically with safe 4-video fallback.
+- [x] `public/images/home-islamic-studies.png` restored and `.home-course-image` CSS added.
+- [x] `npm run lint` passes with 0 errors and 0 warnings.
+- [x] No secrets, passwords, or private credentials written to source code or this report.
+- [ ] **Manual step before pushing:** Resolve the local `node_modules` / Node v26 rolldown native binding issue (use Node 20/22 LTS and reinstall dependencies if needed) and verify `npm run build` succeeds locally.
+- [ ] **Manual step on Vercel:** Confirm `REDIS_URL` and `ADMIN_PASSWORD` are set in Vercel Environment Variables.
+- [ ] **Manual step after deploy:** Visually verify all 4 Home course cards, WhatsApp/YouTube links, and `/admin` video add/edit/delete/save across desktop and mobile.

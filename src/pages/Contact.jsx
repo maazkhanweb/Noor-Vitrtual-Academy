@@ -86,7 +86,7 @@ function Contact() {
 
             {/* ================= WHATSAPP ================= */}
             <a
-              href="https://wa.me/923189263632"
+              href="https://wa.me/923719294957"
               target="_blank"
               rel="noopener noreferrer"
               className="contact-card whatsapp-card"
@@ -202,7 +202,7 @@ function Contact() {
 
             {/* ================= WHATSAPP ================= */}
             <a
-              href="https://wa.me/923189263632"
+              href="https://wa.me/923719294957"
               target="_blank"
               rel="noopener noreferrer"
               className="social-card whatsapp-social"
@@ -280,7 +280,7 @@ function Contact() {
 
             {/* ================= YOUTUBE ================= */}
             <a
-              href="https://youtube.com/@abdulmajid-i1w2q?si=9mO5YOV796YI8rvY"
+              href="https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX"
               target="_blank"
               rel="noopener noreferrer"
               className="social-card youtube-social"

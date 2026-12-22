@@ -5,10 +5,10 @@ function Footer() {
   const currentYear = new Date().getFullYear();
 
   const socialLinks = {
-    whatsapp: "https://wa.me/923189263632",
+    whatsapp: "https://wa.me/923719294957",
     facebook: "https://www.facebook.com/share/1DhqUF6bGU/?mibextid=wwXIfr",
     tiktok: "https://www.tiktok.com/@modern.english.le",
-    youtube: "https://youtube.com/@abdulmajid-i1w2q?si=9mO5YOV796YI8rvY",
+    youtube: "https://youtube.com/@noorvirtualacademy?si=ISwv7OkaCjh8O1CX",
   };
 
   return (

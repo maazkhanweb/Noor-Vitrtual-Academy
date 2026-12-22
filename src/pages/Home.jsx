@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api";
+import { DEFAULT_YOUTUBE_VIDEOS } from "../utils/youtube";
 import "./Home.css";
 
 /* ================= HERO ROTATING WORDS ================= */
@@ -118,27 +120,26 @@ const faqs = [
   },
 ];
 
-const youtubeVideos = [
-  {
-    title: "Noor Virtual Academy Introduction",
-    videoId: "Y4Q2ZywO6Xs",
-  },
-  {
-    title: "Quran Learning at NVA",
-    videoId: "GhmuL46HuZ8",
-  },
-  {
-    title: "Online Quran Classes",
-    videoId: "4egLsiX1Sys",
-  },
-  {
-    title: "Learn Quran with NVA",
-    videoId: "ZL7kp7zKAeE",
-  },
-];
-
 function Home() {
   const [openFaq, setOpenFaq] = useState(null);
+  const [youtubeVideos, setYoutubeVideos] = useState(DEFAULT_YOUTUBE_VIDEOS);
+
+  useEffect(() => {
+    let active = true;
+    api("videos")
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setYoutubeVideos(list);
+        }
+      })
+      .catch(() => {
+        // Keep safe default fallback videos if the API is unavailable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /* ================= HERO ROTATING WORD ================= */
 
@@ -756,7 +757,7 @@ function Home() {
 
               <div
                 className="youtube-card"
-                key={index}
+                key={video.id || video.videoId || index}
               >
 
                 <div className="youtube-frame">
