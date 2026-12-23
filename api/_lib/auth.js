@@ -7,12 +7,11 @@ function getSecret() {
 }
 
 export function isAuthConfigured() {
-  return Boolean(process.env.ADMIN_PASSWORD);
+  return Boolean(process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD);
 }
 
-export function verifyPassword(input) {
-  const expected = process.env.ADMIN_PASSWORD;
-  if (!expected || typeof input !== "string") {
+function safeEqual(input, expected) {
+  if (typeof expected !== "string" || typeof input !== "string") {
     return false;
   }
   const a = Buffer.from(input);
@@ -21,6 +20,17 @@ export function verifyPassword(input) {
     return false;
   }
   return crypto.timingSafeEqual(a, b);
+}
+
+export function verifyCredentials(username, password) {
+  const expectedUsername = process.env.ADMIN_USERNAME;
+  const expectedPassword = process.env.ADMIN_PASSWORD;
+  if (!expectedUsername || !expectedPassword) {
+    return false;
+  }
+  const usernameOk = safeEqual(username, expectedUsername);
+  const passwordOk = safeEqual(password, expectedPassword);
+  return usernameOk && passwordOk;
 }
 
 export function createSessionToken() {
@@ -74,7 +84,7 @@ export function verifySessionToken(token) {
 export function requireAdmin(req, res) {
   if (!isAuthConfigured()) {
     res.status(503).json({
-      error: "Admin authentication is not configured. Set ADMIN_PASSWORD in Vercel environment variables.",
+      error: "Admin authentication is not configured. Set ADMIN_USERNAME and ADMIN_PASSWORD in Vercel environment variables.",
     });
     return false;
   }

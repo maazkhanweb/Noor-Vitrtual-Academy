@@ -129,30 +129,47 @@ export async function writeJson(key, value) {
   await client.set(key, JSON.stringify(value));
 }
 
+const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+]);
+const SHORT_HOSTS = new Set(["youtu.be", "www.youtu.be"]);
+
 export function extractVideoId(input) {
   if (typeof input !== "string") return null;
-  const trimmed = input.trim();
-  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const cleaned = input.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  if (!cleaned) return null;
+  if (VIDEO_ID_REGEX.test(cleaned)) return cleaned;
+
+  const candidateUrl = /^https?:\/\//i.test(cleaned)
+    ? cleaned
+    : `https://${cleaned}`;
 
   let parsed;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(candidateUrl);
   } catch {
     return null;
   }
 
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
   const parts = parsed.pathname.split("/").filter(Boolean);
   let candidate = null;
 
-  if (host === "youtu.be") {
+  if (SHORT_HOSTS.has(host)) {
     candidate = parts[0] || null;
-  } else if (
-    host === "youtube.com" ||
-    host === "m.youtube.com" ||
-    host === "youtube-nocookie.com"
-  ) {
-    if (parsed.pathname === "/watch") {
+  } else if (YOUTUBE_HOSTS.has(host)) {
+    const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+    if (normalizedPath === "/watch") {
       candidate = parsed.searchParams.get("v");
     } else if (
       parts[0] === "embed" ||
@@ -162,9 +179,12 @@ export function extractVideoId(input) {
     ) {
       candidate = parts[1] || null;
     }
+  } else {
+    return null;
   }
 
-  return candidate && /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  const trimmedCandidate = candidate ? candidate.trim() : "";
+  return VIDEO_ID_REGEX.test(trimmedCandidate) ? trimmedCandidate : null;
 }
 
 export function parseBody(req) {

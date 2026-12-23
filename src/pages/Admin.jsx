@@ -7,11 +7,13 @@ import {
   getYouTubeThumbnailUrl,
   getYouTubeWatchUrl,
 } from "../utils/youtube";
+import { DEFAULT_COURSES } from "../utils/courses";
 import "./Admin.css";
 
 function Admin() {
   const [token, setToken] = useState(() => getAdminToken());
   const [authChecking, setAuthChecking] = useState(() => Boolean(getAdminToken()));
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
@@ -35,6 +37,20 @@ function Admin() {
   const [admissions, setAdmissions] = useState([]);
   const [admissionsLoading, setAdmissionsLoading] = useState(false);
   const [admissionsError, setAdmissionsError] = useState("");
+
+  /* Courses CRUD state */
+  const [courses, setCourses] = useState([]);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [coursesLoaded, setCoursesLoaded] = useState(false);
+  const [coursesSaving, setCoursesSaving] = useState(false);
+  const [coursesDirty, setCoursesDirty] = useState(false);
+  const [coursesFeedback, setCoursesFeedback] = useState({ type: "", message: "" });
+  const [editingCourseId, setEditingCourseId] = useState(null);
+  const [courseTitle, setCourseTitle] = useState("");
+  const [courseNumber, setCourseNumber] = useState("");
+  const [courseDescription, setCourseDescription] = useState("");
+  const [courseImage, setCourseImage] = useState("");
+  const [courseFormError, setCourseFormError] = useState("");
 
   const extractedPreviewId = extractYouTubeVideoId(urlInput);
 
@@ -125,29 +141,86 @@ function Admin() {
   const handleLogin = async (event) => {
     event.preventDefault();
     setLoginError("");
+
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername || !password) {
+      setLoginError("Please enter both admin username and password.");
+      return;
+    }
+
     setLoggingIn(true);
     try {
-      const data = await api("auth", { method: "POST", body: { password } });
+      const data = await api("auth", {
+        method: "POST",
+        body: { username: trimmedUsername, password },
+      });
       if (data?.token) {
         setAdminToken(data.token);
         setVideosLoading(true);
         setAuthChecking(true);
         setToken(data.token);
+        setUsername("");
         setPassword("");
       } else {
         setLoginError("Authentication failed. Please try again.");
       }
     } catch (err) {
-      setLoginError(err.message || "Invalid admin password.");
+      setLoginError(err.message || "Invalid username or password.");
     } finally {
       setLoggingIn(false);
     }
   };
 
+  /* Load courses when switching to Manage Courses tab */
+  useEffect(() => {
+    if (!token || authChecking || activeTab !== "courses" || coursesLoaded) return;
+    let active = true;
+    const loadCourses = async () => {
+      try {
+        const list = await api("courses");
+        if (!active) return;
+        const normalized = Array.isArray(list) && list.length
+          ? list
+          : DEFAULT_COURSES;
+        setCourses(
+          normalized.map((c, i) => ({
+            id: c.id || `course-${i + 1}-${c.number || i + 1}`,
+            number: c.number || String(i + 1).padStart(2, "0"),
+            title: c.title || "",
+            description: c.description || "",
+            image: c.image || "",
+          }))
+        );
+        setCoursesDirty(false);
+      } catch {
+        if (active) {
+          setCourses(DEFAULT_COURSES);
+          setCoursesFeedback({
+            type: "error",
+            message: "Could not load saved courses from the server. Showing defaults.",
+          });
+        }
+      } finally {
+        if (active) {
+          setCoursesLoading(false);
+          setCoursesLoaded(true);
+        }
+      }
+    };
+    loadCourses();
+    return () => {
+      active = false;
+    };
+  }, [token, authChecking, activeTab, coursesLoaded]);
+
   const handleTabChange = (tab) => {
     if (tab === "admissions" && activeTab !== "admissions") {
       setAdmissionsLoading(true);
       setAdmissionsError("");
+    }
+    if (tab === "courses" && activeTab !== "courses" && !coursesLoaded) {
+      setCoursesLoading(true);
+      setCoursesFeedback({ type: "", message: "" });
     }
     setActiveTab(tab);
   };
@@ -180,7 +253,7 @@ function Admin() {
     const videoId = extractYouTubeVideoId(urlInput);
     if (!videoId) {
       setFormError(
-        "Please enter a valid YouTube URL (watch?v=, youtu.be/, embed/, or shorts/)."
+        "Please enter a valid YouTube URL (watch?v=, youtu.be/, embed/, shorts/, or m.youtube.com/watch?v=)."
       );
       return;
     }
@@ -283,6 +356,169 @@ function Admin() {
     }
   };
 
+  /* Courses CRUD handlers */
+  const resetCourseForm = () => {
+    setEditingCourseId(null);
+    setCourseTitle("");
+    setCourseNumber("");
+    setCourseDescription("");
+    setCourseImage("");
+    setCourseFormError("");
+  };
+
+  const handleCourseFormSubmit = (event) => {
+    event.preventDefault();
+    setCourseFormError("");
+    setCoursesFeedback({ type: "", message: "" });
+
+    const cleanTitle = courseTitle.trim();
+    const cleanDescription = courseDescription.trim();
+    const cleanImage = courseImage.trim();
+    const cleanNumber = courseNumber.trim();
+
+    if (!cleanTitle) {
+      setCourseFormError("Please enter a course title.");
+      return;
+    }
+    if (!cleanDescription) {
+      setCourseFormError("Please enter a course description.");
+      return;
+    }
+    if (cleanImage) {
+      const isRelative = cleanImage.startsWith("/");
+      let isValidHttp = false;
+      if (!isRelative) {
+        try {
+          const parsed = new URL(cleanImage);
+          isValidHttp =
+            parsed.protocol === "http:" || parsed.protocol === "https:";
+        } catch {
+          isValidHttp = false;
+        }
+      }
+      if (!isRelative && !isValidHttp) {
+        setCourseFormError(
+          'Course image must be a valid http(s) URL or a path starting with "/".'
+        );
+        return;
+      }
+    }
+
+    if (editingCourseId) {
+      setCourses((prev) =>
+        prev.map((c, idx) =>
+          c.id === editingCourseId
+            ? {
+                ...c,
+                number: cleanNumber || c.number || String(idx + 1).padStart(2, "0"),
+                title: cleanTitle,
+                description: cleanDescription,
+                image: cleanImage,
+              }
+            : c
+        )
+      );
+      setCoursesFeedback({
+        type: "info",
+        message: 'Course updated locally. Click "Save Changes" to publish to the Courses page.',
+      });
+    } else {
+      const nextNum =
+        cleanNumber || String(courses.length + 1).padStart(2, "0");
+      const newCourse = {
+        id: `course-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        number: nextNum,
+        title: cleanTitle,
+        description: cleanDescription,
+        image: cleanImage,
+      };
+      setCourses((prev) => [...prev, newCourse]);
+      setCoursesFeedback({
+        type: "info",
+        message: 'Course added to the list. Click "Save Changes" to publish to the Courses page.',
+      });
+    }
+
+    setCoursesDirty(true);
+    resetCourseForm();
+  };
+
+  const handleEditCourse = (course) => {
+    setEditingCourseId(course.id);
+    setCourseNumber(course.number || "");
+    setCourseTitle(course.title || "");
+    setCourseDescription(course.description || "");
+    setCourseImage(course.image || "");
+    setCourseFormError("");
+    setCoursesFeedback({ type: "", message: "" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleDeleteCourse = (id) => {
+    const target = courses.find((c) => c.id === id);
+    if (!target) return;
+    const confirmed = window.confirm(`Delete course "${target.title}" from the list?`);
+    if (!confirmed) return;
+
+    setCourses((prev) => prev.filter((c) => c.id !== id));
+    if (editingCourseId === id) {
+      resetCourseForm();
+    }
+    setCoursesDirty(true);
+    setCoursesFeedback({
+      type: "info",
+      message: 'Course removed. Click "Save Changes" to publish the updated list.',
+    });
+  };
+
+  const moveCourse = (index, direction) => {
+    const nextIndex = index + direction;
+    if (nextIndex < 0 || nextIndex >= courses.length) return;
+    setCourses((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, moved);
+      return copy.map((item, idx) => ({
+        ...item,
+        number: String(idx + 1).padStart(2, "0"),
+      }));
+    });
+    setCoursesDirty(true);
+    setCoursesFeedback({
+      type: "info",
+      message: 'Course order changed. Click "Save Changes" to publish.',
+    });
+  };
+
+  const handleSaveCourses = async () => {
+    setCoursesSaving(true);
+    setCoursesFeedback({ type: "", message: "" });
+    try {
+      const saved = await api("courses", {
+        method: "PUT",
+        body: { courses },
+        token,
+      });
+      setCourses(Array.isArray(saved) ? saved : courses);
+      setCoursesDirty(false);
+      setCoursesFeedback({
+        type: "success",
+        message: "Courses saved! The public Courses page is now updated.",
+      });
+    } catch (err) {
+      if (err.status === 401) {
+        setAdminToken("");
+        setToken("");
+      }
+      setCoursesFeedback({
+        type: "error",
+        message: err.message || "Failed to save courses. Please try again.",
+      });
+    } finally {
+      setCoursesSaving(false);
+    }
+  };
+
   if (authChecking) {
     return (
       <main className="admin-page admin-centered">
@@ -304,6 +540,19 @@ function Admin() {
           </p>
 
           <form onSubmit={handleLogin} className="admin-form">
+            <div className="admin-field">
+              <label htmlFor="admin-username">Admin Username</label>
+              <input
+                id="admin-username"
+                type="text"
+                autoComplete="username"
+                required
+                placeholder="Enter admin username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </div>
+
             <div className="admin-field">
               <label htmlFor="admin-password">Admin Password</label>
               <input
@@ -371,14 +620,21 @@ function Admin() {
             className={`admin-tab ${activeTab === "videos" ? "active" : ""}`}
             onClick={() => handleTabChange("videos")}
           >
-            YouTube Videos ({videos.length})
+            Home Page Videos ({videos.length})
+          </button>
+          <button
+            type="button"
+            className={`admin-tab ${activeTab === "courses" ? "active" : ""}`}
+            onClick={() => handleTabChange("courses")}
+          >
+            Manage Courses{coursesLoaded ? ` (${courses.length})` : ""}
           </button>
           <button
             type="button"
             className={`admin-tab ${activeTab === "admissions" ? "active" : ""}`}
             onClick={() => handleTabChange("admissions")}
           >
-            Admissions
+            Submitted Forms
           </button>
         </nav>
 
@@ -389,7 +645,7 @@ function Admin() {
                 <div>
                   <h2>{editingId ? "Edit YouTube Video" : "Add YouTube Video"}</h2>
                   <p className="admin-muted">
-                    Supports watch?v=, youtu.be/, embed/, and shorts/ URLs.
+                    Supports watch?v=, youtu.be/, embed/, shorts/, and m.youtube.com/watch?v= URLs.
                   </p>
                 </div>
                 {editingId && (
@@ -559,6 +815,212 @@ function Admin() {
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
                           onClick={() => handleDelete(video.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "courses" && (
+          <section className="admin-section">
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>{editingCourseId ? "Edit Course" : "Add New Course"}</h2>
+                  <p className="admin-muted">
+                    Add or update courses shown on the public Courses page.
+                  </p>
+                </div>
+                {editingCourseId && (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-ghost"
+                    onClick={resetCourseForm}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleCourseFormSubmit} className="admin-form">
+                <div className="admin-form-grid">
+                  <div className="admin-field">
+                    <label htmlFor="course-title">Course Title *</label>
+                    <input
+                      id="course-title"
+                      type="text"
+                      maxLength={100}
+                      placeholder="e.g. Noorani Qaida"
+                      value={courseTitle}
+                      onChange={(e) => setCourseTitle(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="admin-field">
+                    <label htmlFor="course-number">Course Number</label>
+                    <input
+                      id="course-number"
+                      type="text"
+                      maxLength={10}
+                      placeholder={String(courses.length + 1).padStart(2, "0")}
+                      value={courseNumber}
+                      onChange={(e) => setCourseNumber(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="admin-field">
+                  <label htmlFor="course-description">Course Description *</label>
+                  <textarea
+                    id="course-description"
+                    rows={3}
+                    maxLength={600}
+                    placeholder="Briefly describe what students will learn in this course..."
+                    value={courseDescription}
+                    onChange={(e) => setCourseDescription(e.target.value)}
+                  />
+                </div>
+
+                <div className="admin-field">
+                  <label htmlFor="course-image">Course Image URL or Path</label>
+                  <input
+                    id="course-image"
+                    type="text"
+                    placeholder="/images/course-noorani-qaida.png or https://..."
+                    value={courseImage}
+                    onChange={(e) => setCourseImage(e.target.value)}
+                  />
+                </div>
+
+                {courseFormError && (
+                  <div className="admin-alert error" role="alert">
+                    {courseFormError}
+                  </div>
+                )}
+
+                <div className="admin-form-actions">
+                  <button type="submit" className="admin-btn admin-btn-primary">
+                    {editingCourseId ? "Update Course in List" : "Add Course to List"}
+                  </button>
+                  {editingCourseId && (
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-outline"
+                      onClick={resetCourseForm}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Manage Courses</h2>
+                  <p className="admin-muted">
+                    Use Up/Down to reorder courses. Click Save Changes to persist updates to Redis.
+                  </p>
+                </div>
+
+                <div className="admin-save-bar">
+                  {coursesDirty && (
+                    <span className="admin-badge warn">Unsaved changes</span>
+                  )}
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-gold"
+                    onClick={handleSaveCourses}
+                    disabled={coursesSaving || coursesLoading}
+                  >
+                    {coursesSaving ? "Saving…" : "Save Changes"}
+                  </button>
+                </div>
+              </div>
+
+              {coursesFeedback.message && (
+                <div className={`admin-alert ${coursesFeedback.type}`} role="status">
+                  {coursesFeedback.message}
+                </div>
+              )}
+
+              {coursesLoading ? (
+                <p className="admin-muted">Loading courses…</p>
+              ) : courses.length === 0 ? (
+                <p className="admin-muted">
+                  No courses added yet. Use the form above to add your first course.
+                </p>
+              ) : (
+                <div className="admin-video-list">
+                  {courses.map((course, index) => (
+                    <article className="admin-video-item" key={course.id || course.number}>
+                      {course.image ? (
+                        <img
+                          src={course.image}
+                          alt={course.title}
+                          className="admin-video-thumb"
+                          onError={(e) => {
+                            e.currentTarget.style.visibility = "hidden";
+                          }}
+                        />
+                      ) : (
+                        <div className="admin-course-thumb-empty">
+                          {course.number || String(index + 1).padStart(2, "0")}
+                        </div>
+                      )}
+
+                      <div className="admin-video-info">
+                        <span className="admin-video-order">
+                          Course {course.number || String(index + 1).padStart(2, "0")}
+                        </span>
+                        <h3>{course.title}</h3>
+                        <p className="admin-course-desc">{course.description}</p>
+                        {course.image && (
+                          <div className="admin-video-meta">
+                            <span>Image: <code>{course.image}</code></span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="admin-video-actions">
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-ghost"
+                          onClick={() => moveCourse(index, -1)}
+                          disabled={index === 0}
+                          aria-label={`Move ${course.title} up`}
+                          title="Move up"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-ghost"
+                          onClick={() => moveCourse(index, 1)}
+                          disabled={index === courses.length - 1}
+                          aria-label={`Move ${course.title} down`}
+                          title="Move down"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-outline"
+                          onClick={() => handleEditCourse(course)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-danger"
+                          onClick={() => handleDeleteCourse(course.id)}
                         >
                           Delete
                         </button>
