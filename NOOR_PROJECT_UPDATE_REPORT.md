@@ -202,3 +202,54 @@ Hardened both `src/utils/youtube.js` and `api/_lib/store.js` with an explicit ho
 ### Remaining Manual Deployment Requirements
 - Ensure `REDIS_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_TOKEN_SECRET` are set in **Vercel → Settings → Environment Variables**.
 - Push changes manually to GitHub and verify on the live Vercel deployment.
+
+---
+
+## Critical Bug Fix — `Invalid URL` in Both Courses and YouTube Management
+
+### Exact Root Cause
+There is **no** literal string `"Invalid URL"` anywhere in `src/` or `api/`. All four application `new URL()` calls (`src/utils/youtube.js`, `api/_lib/store.js` `extractVideoId`, `src/pages/Admin.jsx`, and `api/courses.js`) are wrapped in `try/catch` blocks that never propagate `TypeError: Invalid URL`.
+
+The exact `"Invalid URL"` error originated inside the `redis` package's `createClient({ url: process.env.REDIS_URL })` call in `api/_lib/store.js` when `process.env.REDIS_URL` in Vercel was malformed (for example, containing a `REDIS_URL=` prefix, surrounding quotes, whitespace, or an invalid format):
+- **Why existing videos and courses were still visible:** `readJson()` in `api/_lib/store.js` caught the Redis exception and returned `DEFAULT_VIDEOS` / `DEFAULT_COURSES`.
+- **Why both sections failed with `Invalid URL`:** Write operations (`PUT` / `POST` / `DELETE`) in `api/videos.js` and `api/courses.js` called `getRedisClient()` → `createClient({ url: process.env.REDIS_URL })`, which threw `TypeError: Invalid URL`. The handlers returned `{ error: err.message }`, which surfaced verbatim in both tabs as `Invalid URL`.
+
+Confirmed locally with `node --input-type=module`:
+- `createClient({ url: "REDIS_URL=rediss://..." })` → `TypeError: Invalid URL`
+- `createClient({ url: "\"rediss://...\"" })` → `TypeError: Invalid URL`
+- `createClient({ url: "   " })` → `TypeError: Invalid URL`
+- `createClient({ url: "https://example.upstash.io" })` → `TypeError: Protocol - https: - is not a valid Redis protocol. Expected redis: or rediss:`
+
+### API Response Before and After
+- **Before (example when `REDIS_URL` starts with `REDIS_URL=`):**
+  `HTTP 500` — `{ "error": "Invalid URL" }`
+- **After:**
+  `HTTP 503` — `{ "error": "Redis configuration error: REDIS_URL value must not start with 'REDIS_URL='. Enter only the rediss:// connection string in Vercel Environment Variables." }`
+  (Surrounding single/double quotes and outer whitespace are stripped automatically. Unsupported protocols like `https://` and unparseable values return explicit `503` messages without exposing any tokens, passwords, or URLs.)
+
+### Redis Connection Changes (`api/_lib/store.js`)
+- Added `getValidatedRedisUrl()` to trim whitespace, strip accidental surrounding quotes, detect accidental `REDIS_URL=` prefixes, verify `new URL()` parsing, require `rediss:` or `redis:` protocol, and require a hostname.
+- Added `sanitizeErrorMessage()` to redact any `redis://` or `rediss://` URL (including credentials) from server logs and API error responses.
+- Wrapped `createClient({ url })` and `client.connect()` with safe diagnostic logging (never logs passwords, tokens, or full connection strings) and returns descriptive `503` errors.
+- Preserved the existing `redis` v6 client, Redis keys (`nva:videos`, `nva:courses`, `nva:admissions`), and all default data.
+
+### Files Modified
+- `api/_lib/store.js`
+- `NOOR_PROJECT_UPDATE_REPORT.md`
+
+### Verification Results
+| Check | Result | Notes |
+|-------|--------|-------|
+| `getValidatedRedisUrl()` & API error tests | **PASS** | All 7 assertions passed (missing, `REDIS_URL=` prefix, surrounding quotes stripped, `https://` REST URL, garbage string, `PUT /api/videos` → `503` redacted, `PUT /api/courses` → `503` redacted). |
+| `npm run lint` | **PASS** | `eslint .` exited with code 0 (0 errors, 0 warnings). |
+| `npm run build` | **PASS** | `vite build` succeeded in 474ms (53 modules transformed). |
+| Live Upstash Redis read/write/update/delete | **NOT TESTED** | No local `.env` / `REDIS_URL` is present in `d:\noor`; requires verifying `REDIS_URL` on Vercel Production and testing after redeploy. |
+
+### Action Required in Vercel Production
+1. Open **Vercel → Project Settings → Environment Variables**.
+2. Inspect `REDIS_URL` (Production environment):
+   - Value must be **only** the Upstash TCP Redis URL: `rediss://default:<TOKEN>@<ENDPOINT>:6379`
+   - Do **not** include `REDIS_URL=` inside the value.
+   - Do **not** wrap the value in quotes.
+   - Do **not** paste the `https://` REST URL into `REDIS_URL` (the `redis` npm client requires `rediss://` or `redis://`).
+3. Push these local changes to GitHub and redeploy on Vercel, then test adding/editing/reordering/deleting both Videos and Courses and saving to Redis.

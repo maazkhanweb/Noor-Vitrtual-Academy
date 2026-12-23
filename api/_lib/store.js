@@ -80,24 +80,109 @@ export const DEFAULT_COURSES = [
 
 let clientPromise = null;
 
-export function isRedisConfigured() {
-  return Boolean(process.env.REDIS_URL);
+function sanitizeErrorMessage(err) {
+  const raw = err?.message || "Unknown Redis error";
+  // Redact any embedded credentials or full redis(s):// URLs from logs/responses
+  return raw.replace(/rediss?:\/\/[^\s"'`]+/gi, "[REDACTED_REDIS_URL]");
 }
 
-export async function getRedisClient() {
-  if (!isRedisConfigured()) {
+/**
+ * Validates and normalizes process.env.REDIS_URL without ever leaking secrets.
+ */
+export function getValidatedRedisUrl() {
+  const raw = process.env.REDIS_URL;
+  if (typeof raw !== "string" || !raw.trim()) {
     const err = new Error(
-      "Database is not configured. Set REDIS_URL in Vercel environment variables."
+      "Database is not configured. Set REDIS_URL in Vercel Environment Variables."
     );
     err.status = 503;
     throw err;
   }
 
-  if (!clientPromise) {
-    const client = createClient({ url: process.env.REDIS_URL });
-    client.on("error", (err) => {
-      console.error("Redis client error:", err.message);
+  let candidate = raw.trim();
+
+  // Detect common copy-paste mistake: including "REDIS_URL=" inside the value
+  if (/^REDIS_URL\s*=/i.test(candidate)) {
+    const err = new Error(
+      "Redis configuration error: REDIS_URL value must not start with 'REDIS_URL='. Enter only the rediss:// connection string in Vercel Environment Variables."
+    );
+    err.status = 503;
+    throw err;
+  }
+
+  // Strip accidental surrounding single or double quotes
+  if (
+    (candidate.startsWith('"') && candidate.endsWith('"')) ||
+    (candidate.startsWith("'") && candidate.endsWith("'"))
+  ) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    console.error("[redis-config] Invalid REDIS_URL format", {
+      hasValue: true,
+      length: candidate.length,
+      startsWithRediss: candidate.startsWith("rediss://"),
+      startsWithRedis: candidate.startsWith("redis://"),
     });
+    const err = new Error(
+      "Redis configuration error: REDIS_URL is not a valid URL. Expected format: rediss://default:<token>@<host>:<port> (no quotes or extra text)."
+    );
+    err.status = 503;
+    throw err;
+  }
+
+  if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:") {
+    console.error("[redis-config] Unsupported REDIS_URL protocol", {
+      protocol: parsed.protocol,
+    });
+    const err = new Error(
+      `Redis configuration error: REDIS_URL uses unsupported protocol "${parsed.protocol}". Expected "rediss://" or "redis://".`
+    );
+    err.status = 503;
+    throw err;
+  }
+
+  if (!parsed.hostname) {
+    const err = new Error(
+      "Redis configuration error: REDIS_URL is missing a hostname."
+    );
+    err.status = 503;
+    throw err;
+  }
+
+  return candidate;
+}
+
+export function isRedisConfigured() {
+  return Boolean(
+    typeof process.env.REDIS_URL === "string" && process.env.REDIS_URL.trim()
+  );
+}
+
+export async function getRedisClient() {
+  const url = getValidatedRedisUrl();
+
+  if (!clientPromise) {
+    let client;
+    try {
+      client = createClient({ url });
+    } catch (err) {
+      console.error("[redis-init] createClient failed:", sanitizeErrorMessage(err));
+      const wrapped = new Error(
+        `Redis client initialization failed: ${sanitizeErrorMessage(err)}`
+      );
+      wrapped.status = 503;
+      throw wrapped;
+    }
+
+    client.on("error", (err) => {
+      console.error("[redis] client error:", sanitizeErrorMessage(err));
+    });
+
     clientPromise = client.connect().then(() => client);
   }
 
@@ -105,7 +190,12 @@ export async function getRedisClient() {
     return await clientPromise;
   } catch (err) {
     clientPromise = null;
-    throw err;
+    console.error("[redis] connection failed:", sanitizeErrorMessage(err));
+    const wrapped = new Error(
+      `Unable to connect to Redis: ${sanitizeErrorMessage(err)}`
+    );
+    wrapped.status = 503;
+    throw wrapped;
   }
 }
 
@@ -119,7 +209,10 @@ export async function readJson(key, fallback) {
     if (!raw) return fallback;
     return JSON.parse(raw);
   } catch (err) {
-    console.error(`Failed to read key ${key}:`, err.message);
+    console.error(
+      `[redis] failed to read key ${key}:`,
+      sanitizeErrorMessage(err)
+    );
     return fallback;
   }
 }
